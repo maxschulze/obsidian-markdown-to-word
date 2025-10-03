@@ -1,0 +1,9 @@
+{
+  "id": "markdown-to-word",
+  "name": "Markdown to Word",
+  "version": "1.0.0",
+  "minAppVersion": "0.15.0",
+  "description": "Export Markdown to Microsoft Word (.docx) using Pandoc",
+  "author": "Michael Kupermann",
+  "isDesktopOnly": true
+}

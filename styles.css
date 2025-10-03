@@ -1,0 +1,65 @@
+/* Markdown to Word Export Modal */
+
+.word-export-modal {
+    padding: 20px;
+    min-width: 400px;
+}
+
+.word-export-modal h3 {
+    margin: 0 0 15px 0;
+    font-size: 1.2em;
+}
+
+.export-status {
+    margin: 15px 0;
+    padding: 12px;
+    background-color: var(--background-secondary);
+    border-radius: 6px;
+    font-size: 0.9em;
+    color: var(--text-muted);
+}
+
+.export-progress {
+    margin: 15px 0;
+}
+
+.export-progress-bar {
+    width: 100%;
+    height: 8px;
+    background-color: var(--background-modifier-border);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.export-progress-fill {
+    height: 100%;
+    background-color: var(--interactive-accent);
+    transition: width 0.3s ease;
+    border-radius: 4px;
+}
+
+.export-buttons {
+    margin-top: 20px;
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+}
+
+.export-buttons button {
+    padding: 8px 16px;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
+/* Settings */
+
+.pandoc-status {
+    font-size: 0.9em;
+}
+
+.pandoc-status code {
+    background: var(--background-primary);
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-family: var(--font-monospace);
+}
