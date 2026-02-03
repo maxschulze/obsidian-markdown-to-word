@@ -1,5 +1,5 @@
 const { Plugin, PluginSettingTab, Setting, Notice, MarkdownView, Modal } = require('obsidian');
-const { execSync, spawn } = require('child_process');
+const { execSync, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -254,7 +254,7 @@ class MarkdownToWordPlugin extends Plugin {
 
         // Add metadata
         if (this.settings.includeMetadata) {
-            args.push('--metadata', `title="${file.basename}"`);
+            args.push('--metadata', `title=${file.basename}`);
         }
 
         // Add reference doc if specified
@@ -262,16 +262,24 @@ class MarkdownToWordPlugin extends Plugin {
             args.push('--reference-doc', this.settings.referenceDoc);
         }
 
-        // Run pandoc
+        // Run pandoc using spawnSync to avoid shell escaping issues with spaces/special chars
         try {
-            console.log('Running pandoc:', pandocPath, args.join(' '));
-            execSync(`"${pandocPath}" ${args.map(a => `"${a}"`).join(' ')}`, {
+            console.log('Running pandoc:', pandocPath, args);
+            const result = spawnSync(pandocPath, args, {
                 encoding: 'utf8',
                 maxBuffer: 10 * 1024 * 1024
             });
 
             // Clean up temp file
             fs.unlinkSync(tempMdPath);
+
+            if (result.error) {
+                throw result.error;
+            }
+
+            if (result.status !== 0) {
+                throw new Error(result.stderr || 'Pandoc conversion failed');
+            }
 
             return outputPath;
 
