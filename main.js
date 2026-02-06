@@ -1,5 +1,5 @@
 const { Plugin, PluginSettingTab, Setting, Notice, MarkdownView, Modal } = require('obsidian');
-const { execSync, spawn } = require('child_process');
+const { execSync, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -8,7 +8,8 @@ const DEFAULT_SETTINGS = {
     exportLocation: 'same-folder',
     openAfterExport: true,
     includeMetadata: true,
-    referenceDoc: ''
+    templates: [],  // Array of {name: string, path: string}
+    defaultTemplate: ''  // Name of default template for quick export
 };
 
 class ExportModal extends Modal {
@@ -16,6 +17,7 @@ class ExportModal extends Modal {
         super(app);
         this.plugin = plugin;
         this.file = file;
+        this.selectedTemplate = '';  // Empty string means no template
     }
 
     onOpen() {
@@ -26,6 +28,32 @@ class ExportModal extends Modal {
 
         this.statusEl = contentEl.createDiv({ cls: 'export-status' });
         this.statusEl.setText('Ready to export: ' + this.file.basename);
+
+        // Template selector (only show if templates are configured)
+        const templates = this.plugin.settings.templates || [];
+        if (templates.length > 0) {
+            const templateContainer = contentEl.createDiv({ cls: 'export-template-selector' });
+            templateContainer.createEl('label', { text: 'Template: ' });
+
+            const select = templateContainer.createEl('select');
+            select.createEl('option', { text: 'No template', value: '' });
+
+            for (const template of templates) {
+                const option = select.createEl('option', {
+                    text: template.name,
+                    value: template.name
+                });
+                // Pre-select default template if set
+                if (template.name === this.plugin.settings.defaultTemplate) {
+                    option.selected = true;
+                    this.selectedTemplate = template.name;
+                }
+            }
+
+            select.onchange = (e) => {
+                this.selectedTemplate = e.target.value;
+            };
+        }
 
         this.progressContainer = contentEl.createDiv({
             cls: 'export-progress',
@@ -55,7 +83,7 @@ class ExportModal extends Modal {
             this.progressContainer.style.display = 'block';
             this.progressFill.style.width = '50%';
 
-            const outputPath = await this.plugin.exportToWord(this.file);
+            const outputPath = await this.plugin.exportToWord(this.file, this.selectedTemplate);
 
             this.progressFill.style.width = '100%';
             this.statusEl.setText('Export complete!');
@@ -164,7 +192,8 @@ class MarkdownToWordPlugin extends Plugin {
 
         try {
             new Notice('Exporting to Word...');
-            const outputPath = await this.exportToWord(view.file);
+            // Use default template for quick export
+            const outputPath = await this.exportToWord(view.file, this.settings.defaultTemplate);
             new Notice('Exported: ' + path.basename(outputPath));
 
             if (this.settings.openAfterExport) {
@@ -212,7 +241,7 @@ class MarkdownToWordPlugin extends Plugin {
         return processed.join('\n');
     }
 
-    async exportToWord(file) {
+    async exportToWord(file, templateName = '') {
         const pandocPath = this.getPandocPath();
 
         // Read file content
@@ -254,24 +283,36 @@ class MarkdownToWordPlugin extends Plugin {
 
         // Add metadata
         if (this.settings.includeMetadata) {
-            args.push('--metadata', `title="${file.basename}"`);
+            args.push('--metadata', `title=${file.basename}`);
         }
 
-        // Add reference doc if specified
-        if (this.settings.referenceDoc && fs.existsSync(this.settings.referenceDoc)) {
-            args.push('--reference-doc', this.settings.referenceDoc);
+        // Add reference doc if a template is selected
+        if (templateName) {
+            const templates = this.settings.templates || [];
+            const template = templates.find(t => t.name === templateName);
+            if (template && template.path && fs.existsSync(template.path)) {
+                args.push('--reference-doc', template.path);
+            }
         }
 
-        // Run pandoc
+        // Run pandoc using spawnSync to avoid shell escaping issues with spaces/special chars
         try {
-            console.log('Running pandoc:', pandocPath, args.join(' '));
-            execSync(`"${pandocPath}" ${args.map(a => `"${a}"`).join(' ')}`, {
+            console.log('Running pandoc:', pandocPath, args);
+            const result = spawnSync(pandocPath, args, {
                 encoding: 'utf8',
                 maxBuffer: 10 * 1024 * 1024
             });
 
             // Clean up temp file
             fs.unlinkSync(tempMdPath);
+
+            if (result.error) {
+                throw result.error;
+            }
+
+            if (result.status !== 0) {
+                throw new Error(result.stderr || 'Pandoc conversion failed');
+            }
 
             return outputPath;
 
@@ -286,6 +327,17 @@ class MarkdownToWordPlugin extends Plugin {
 
     async loadSettings() {
         this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+
+        // Migrate old referenceDoc setting to new templates array
+        if (this.settings.referenceDoc && !this.settings.templates?.length) {
+            this.settings.templates = [{
+                name: 'Default',
+                path: this.settings.referenceDoc
+            }];
+            this.settings.defaultTemplate = 'Default';
+            delete this.settings.referenceDoc;
+            await this.saveSettings();
+        }
     }
 
     async saveSettings() {
@@ -301,6 +353,54 @@ class MarkdownToWordSettingTab extends PluginSettingTab {
     constructor(app, plugin) {
         super(app, plugin);
         this.plugin = plugin;
+    }
+
+    renderTemplatesList(container) {
+        container.empty();
+        const templates = this.plugin.settings.templates || [];
+
+        if (templates.length === 0) {
+            container.createEl('p', {
+                text: 'No templates configured yet.',
+                cls: 'setting-item-description'
+            });
+            return;
+        }
+
+        for (const template of templates) {
+            const templateEl = container.createDiv({ cls: 'template-item' });
+
+            const infoEl = templateEl.createDiv({ cls: 'template-info' });
+            infoEl.createEl('strong', { text: template.name });
+
+            const pathEl = infoEl.createEl('div', {
+                text: template.path,
+                cls: 'template-path'
+            });
+
+            // Check if file exists
+            if (!fs.existsSync(template.path)) {
+                pathEl.style.color = 'var(--text-error)';
+                pathEl.setText(template.path + ' (file not found)');
+            }
+
+            const removeButton = templateEl.createEl('button', {
+                text: '×',
+                cls: 'template-remove-btn',
+                attr: { 'aria-label': 'Remove template' }
+            });
+            removeButton.onclick = async () => {
+                this.plugin.settings.templates = this.plugin.settings.templates.filter(
+                    t => t.name !== template.name
+                );
+                // Clear default if it was this template
+                if (this.plugin.settings.defaultTemplate === template.name) {
+                    this.plugin.settings.defaultTemplate = '';
+                }
+                await this.plugin.saveSettings();
+                this.display();  // Refresh
+            };
+        }
     }
 
     display() {
@@ -371,18 +471,74 @@ class MarkdownToWordSettingTab extends PluginSettingTab {
                     await this.plugin.saveSettings();
                 }));
 
-        containerEl.createEl('h3', { text: 'Advanced' });
+        containerEl.createEl('h3', { text: 'Templates' });
 
-        new Setting(containerEl)
-            .setName('Reference Document')
-            .setDesc('Optional: Path to .docx template for styling')
+        containerEl.createEl('p', {
+            text: 'Add Word template files (.docx) to use as reference documents for styling.',
+            cls: 'setting-item-description'
+        });
+
+        // Templates list container
+        const templatesContainer = containerEl.createDiv({ cls: 'templates-container' });
+        this.renderTemplatesList(templatesContainer);
+
+        // Add new template
+        const addTemplateContainer = containerEl.createDiv({ cls: 'add-template-container' });
+
+        let newTemplateName = '';
+        let newTemplatePath = '';
+
+        new Setting(addTemplateContainer)
+            .setName('Add Template')
+            .setDesc('Give your template a name and provide the path to the .docx file')
+            .addText(text => text
+                .setPlaceholder('Template name')
+                .onChange(value => { newTemplateName = value; }))
             .addText(text => text
                 .setPlaceholder('/path/to/template.docx')
-                .setValue(this.plugin.settings.referenceDoc)
-                .onChange(async (value) => {
-                    this.plugin.settings.referenceDoc = value;
+                .onChange(value => { newTemplatePath = value; }))
+            .addButton(button => button
+                .setButtonText('Add')
+                .setCta()
+                .onClick(async () => {
+                    if (!newTemplateName.trim() || !newTemplatePath.trim()) {
+                        new Notice('Please provide both name and path');
+                        return;
+                    }
+                    if (!this.plugin.settings.templates) {
+                        this.plugin.settings.templates = [];
+                    }
+                    // Check for duplicate names
+                    if (this.plugin.settings.templates.some(t => t.name === newTemplateName.trim())) {
+                        new Notice('A template with this name already exists');
+                        return;
+                    }
+                    this.plugin.settings.templates.push({
+                        name: newTemplateName.trim(),
+                        path: newTemplatePath.trim()
+                    });
                     await this.plugin.saveSettings();
+                    this.display();  // Refresh the settings view
                 }));
+
+        // Default template selector
+        const templates = this.plugin.settings.templates || [];
+        if (templates.length > 0) {
+            new Setting(containerEl)
+                .setName('Default Template')
+                .setDesc('Template to use for quick export (no dialog)')
+                .addDropdown(dropdown => {
+                    dropdown.addOption('', 'No template');
+                    for (const template of templates) {
+                        dropdown.addOption(template.name, template.name);
+                    }
+                    dropdown.setValue(this.plugin.settings.defaultTemplate || '');
+                    dropdown.onChange(async (value) => {
+                        this.plugin.settings.defaultTemplate = value;
+                        await this.plugin.saveSettings();
+                    });
+                });
+        }
 
         containerEl.createEl('h3', { text: 'Usage' });
         const usageList = containerEl.createEl('ul');
